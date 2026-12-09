@@ -1,25 +1,31 @@
-CXX := g++
-CXXFLAGS := -std=c++20 -O3 -Wall -Wextra
-SRCS := main.cpp ffn.cpp
-OBJS := $(SRCS:.cpp=.o)
-HDRS := ffn.h
+CXX      := g++
+CXXFLAGS := -std=c++20 -Wall -Wextra
+BUILD    := build
+SRCS     := src/main.cpp src/ffn.cpp
+HDRS     := src/ffn.h
+OBJS     := $(SRCS:src/%.cpp=$(BUILD)/%.o)
 
-main: $(OBJS)
+$(BUILD)/main: $(OBJS)
 	$(CXX) $(OBJS) -o $@
 
-%.o: %.cpp $(HDRS)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+$(BUILD)/%.o: src/%.cpp $(HDRS) | $(BUILD)
+	$(CXX) $(CXXFLAGS) -O3 -c $< -o $@
 
-dev: $(SRCS) $(HDRS)
-	$(CXX) -std=c++20 -O0 -Wall -Wextra -pipe $(SRCS) -o main_dev
+$(BUILD)/main_dev: $(SRCS) $(HDRS) | $(BUILD)
+	$(CXX) $(CXXFLAGS) -O0 -pipe $(SRCS) -o $@
 
-debug: $(SRCS) $(HDRS)
-	$(CXX) -std=c++20 -g -O0 -Wall -Wextra -fsanitize=address,undefined $(SRCS) -o main_debug
+$(BUILD)/main_debug: $(SRCS) $(HDRS) | $(BUILD)
+	$(CXX) $(CXXFLAGS) -g -O0 -fsanitize=address,undefined $(SRCS) -o $@
 
-run: main
-	./main
+$(BUILD):
+	mkdir -p $@
+
+main:  $(BUILD)/main
+dev:   $(BUILD)/main_dev
+debug: $(BUILD)/main_debug
+
+run: $(BUILD)/main
+	./$(BUILD)/main
 
 clean:
-	rm -f main main_dev main_debug $(OBJS)
-
-.PHONY: run dev debug clean
+	rm -rf $(BUILD)
