@@ -91,3 +91,4 @@ target/
 # Compiled binaries
 /main
 /main_debug
+/main_dev

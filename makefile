@@ -1,16 +1,25 @@
 CXX := g++
 CXXFLAGS := -std=c++20 -O3 -Wall -Wextra
+SRCS := main.cpp ffn.cpp
+OBJS := $(SRCS:.cpp=.o)
+HDRS := ffn.h
 
-main: main.cpp
-	$(CXX) $(CXXFLAGS) $< -o $@
+main: $(OBJS)
+	$(CXX) $(OBJS) -o $@
 
-.PHONY: run debug clean
+%.o: %.cpp $(HDRS)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+dev: $(SRCS) $(HDRS)
+	$(CXX) -std=c++20 -O0 -Wall -Wextra -pipe $(SRCS) -o main_dev
+
+debug: $(SRCS) $(HDRS)
+	$(CXX) -std=c++20 -g -O0 -Wall -Wextra -fsanitize=address,undefined $(SRCS) -o main_debug
 
 run: main
 	./main
 
-debug: main.cpp
-	$(CXX) -std=c++20 -g -O0 -Wall -Wextra -fsanitize=address,undefined $< -o main_debug
-
 clean:
-	rm -f main main_debug
+	rm -f main main_dev main_debug $(OBJS)
+
+.PHONY: run dev debug clean
