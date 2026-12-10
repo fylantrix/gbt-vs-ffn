@@ -1,3 +1,4 @@
+// #pragma GCC ivdep
 #include "ffn.h"
 #include <algorithm>
 #include <numeric>
@@ -52,6 +53,7 @@ Network::Network(span<const size_t> topology, uint32_t seed) : rng_ {seed} {
     }
 
     buffer_.assign(offset, 0.0); // offset is now the total size
+    grads_.assign(offset, 0.0f);
 
     // initialise all the weights and biases randomly: without this backprop will break
     uniform_real_distribution<float> dist{-INIT_RANGE, INIT_RANGE};
@@ -73,7 +75,7 @@ span<float> Network::infer(span<const float> input) {
     return {buffer_.data() + layers_.back().outputs(), layers_.back().out};
 }
 
-void Network::backpropagate(span<const float> input, span<const float> target, float learning_rate) {
+void Network::backpropagate(span<const float> input, span<const float> target) {
     infer(input);  // fills every layer's outputs
 
     const Layer& last = layers_.back(); // the final outputs
@@ -86,43 +88,64 @@ void Network::backpropagate(span<const float> input, span<const float> target, f
         const Layer& cur = layers_[l - 1];
         const float* __restrict weights_next = buffer_.data() + next.weights();
         const float* __restrict a_cur = buffer_.data() + cur.outputs();
+        float* __restrict d_cur = buffer_.data() + cur.deltas();
+        std::fill(d_cur, d_cur + cur.out, 0.0f); // reset before accumulating
 
-        for (size_t i = 0; i < cur.out; ++i) {
-            // the loop for all neurons i in the l - 1 layer
-            float sum = 0.0;
-            for (size_t k = 0; k < next.out; ++k) {
-                // the loop for all neurons k in layer l
+        for (size_t k = 0; k < next.out; ++k) {
+            // the loop for all neurons k in layer l
+            for (size_t i = 0; i < cur.out; ++i) {
+                // the loop for all neurons i in the l - 1 layer
                 // accumulate: weight from i to k, times delta of k
-                sum += weights_next[k * next.in + k] * buffer_[next.deltas() + k];
-            }
-            buffer_[cur.deltas() + i] = sum * relu_derivative(a_cur[i]);
-            // delta of i = sum * relu_derivative(output of i)
-        }
-    }
-    const float* __restrict activations = input.data();
-    // activations, in the backprop formula delta * a is the update step.
-    for (const Layer& layer : layers_) {
-        // looping forward through each layer
-        for (size_t i = 0; i < layer.out; ++i) {
-            // looping over each neuron
-            const float step = learning_rate * buffer_[layer.deltas() + i];
-            buffer_[layer.biases() + i] -= step;
-            for (size_t j = 0; j < layer.in; ++j) {
-                // looping over each weight ij
-                buffer_[layer.weights() + i * layer.in + j] -= step * activations[j];
+                d_cur[i] += weights_next[k * next.in + i] * buffer_[next.deltas() + k];
             }
         }
-        // new inputs for the next layer.
-        activations = buffer_.data() + layer.outputs();
+        for (size_t i = 0; i < cur.out; ++i) {
+            d_cur[i] *= relu_derivative(a_cur[i]);
+        }
     }
 }
-void Network::fit(std::span<const std::vector<float>> inputs, std::span<const std::vector<float>> targets, TrainingConfig cfg) {
+void Network::accumulate(span<const float> input) {
+    // accumulate grads for weights and biases
+    const float* __restrict a = input.data();
+    for (const Layer& layer : layers_) {
+        for (size_t i = 0; i < layer.out; ++i) {
+            const float d = buffer_[layer.deltas() + i];
+            grads_[layer.biases() + i] += d;
+            for (size_t j = 0; j < layer.in; ++j) {
+                grads_[layer.weights() + i * layer.in + j] += d * a[j];
+            }
+        }
+        a = buffer_.data() + layer.outputs();
+    }
+}
+
+void Network::apply(float learning_rate) {
+    // apply an optimiser to the weights and biases using the gradients
+    for (const Layer& layer : layers_) {
+        for (size_t p = layer.weights(); p < layer.outputs(); ++p) {
+            buffer_[p] -= learning_rate * grads_[p];
+            grads_[p] = 0.0f;
+        }
+    }
+}
+
+void Network::fit(span<const vector<float>> inputs, span<const vector<float>> targets, TrainingConfig cfg) {
     vector<size_t> order(inputs.size());
     iota(order.begin(), order.end(), 0);
     for (size_t e = 0; e < cfg.epochs; ++e) {
+        // loop for each epoch
+        // shuffle the inputs
         shuffle(order.begin(), order.end(), rng_);
-        for (size_t i : order) {
-            backpropagate(inputs[i], targets[i], cfg.learning_rate);
+        for (size_t start = 0; start < order.size(); start += cfg.batch_size) {
+            // for each batch
+            // make sure that we dont use more examples than allowed: our max is the size of our examples
+            size_t end = min(start + cfg.batch_size, order.size());
+            for (size_t k = start; k < end; ++k) {
+                // for each example in each batch
+                backpropagate(inputs[order[k]], targets[order[k]]);
+                accumulate(inputs[order[k]]);
+            }
+            apply(cfg.learning_rate / (end - start));
         }
     }
 }
