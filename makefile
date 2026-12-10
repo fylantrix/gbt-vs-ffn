@@ -1,9 +1,9 @@
-CXX      := g++
-CXXFLAGS := -std=c++20 -Wall -Wextra
-BUILD    := build
-SRCS     := src/main.cpp src/ffn.cpp
-HDRS     := src/ffn.h
-OBJS     := $(SRCS:src/%.cpp=$(BUILD)/%.o)
+CXX := g++
+CXXFLAGS := -std=c++20 -Wall -Wextra -march=native -ffast-math
+BUILD := build
+SRCS := src/main.cpp src/ffn.cpp
+HDRS := src/ffn.h
+OBJS := $(SRCS:src/%.cpp=$(BUILD)/%.o)
 
 $(BUILD)/main: $(OBJS)
 	$(CXX) $(OBJS) -o $@
@@ -20,8 +20,8 @@ $(BUILD)/main_debug: $(SRCS) $(HDRS) | $(BUILD)
 $(BUILD):
 	mkdir -p $@
 
-main:  $(BUILD)/main
-dev:   $(BUILD)/main_dev
+main: $(BUILD)/main
+dev: $(BUILD)/main_dev
 debug: $(BUILD)/main_debug
 
 run: $(BUILD)/main
@@ -29,3 +29,5 @@ run: $(BUILD)/main
 
 clean:
 	rm -rf $(BUILD)
+
+.PHONY: main dev debug run clean

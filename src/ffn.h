@@ -1,13 +1,16 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
+#include <random>
 #include <span>
 #include <vector>
 
 namespace ffn {
 
 struct TrainingConfig {
-    double learning_rate {0.01}; // learning rate
+    float learning_rate {0.01}; // learning rate
     size_t epochs {1000}; // training epochs
+    std::size_t batch_size {2}; // training examples per batch for SGD
 };
 
 struct Layer {
@@ -18,19 +21,20 @@ struct Layer {
     std::size_t outputs() const { return biases() + out; }
     std::size_t deltas() const { return outputs() + out; }
 
-    void forward(std::vector<double>& buffer, const double* x, bool is_output) const;
+    void forward(std::vector<float>& buffer, const float* x, bool is_output) const;
 };
 
 class Network {
 public:
-    explicit Network(std::span<const std::size_t> topology);
-    std::span<double> infer(std::span<const double> input);
-    void backpropagate(std::span<const double> input, std::span<const double> target, double learning_rate);
-    void fit(std::span<const std::vector<double>> inputs, std::span<const std::vector<double>> targets, TrainingConfig opts = {});
-    std::vector<double> predict(std::span<const double> input);
+    explicit Network(std::span<const std::size_t> topology, std::uint32_t seed = std::random_device{}());
+    std::span<float> infer(std::span<const float> input);
+    void backpropagate(std::span<const float> input, std::span<const float> target, float learning_rate);
+    void fit(std::span<const std::vector<float>> inputs, std::span<const std::vector<float>> targets, TrainingConfig opts = {});
+    std::vector<float> predict(std::span<const float> input);
 private:
-    std::vector<double> buffer_;
+    std::vector<float> buffer_;
     std::vector<Layer> layers_;
+    std::mt19937 rng_;
 };
 
 }
