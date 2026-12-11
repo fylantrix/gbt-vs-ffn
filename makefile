@@ -6,7 +6,7 @@ HDRS := src/ffn.h
 OBJS := $(SRCS:src/%.cpp=$(BUILD)/%.o)
 
 $(BUILD)/main: $(OBJS)
-	$(CXX) $(OBJS) -o $@
+	$(CXX) $(CXXFLAGS) $(OBJS) -o $@
 
 $(BUILD)/%.o: src/%.cpp $(HDRS) | $(BUILD)
 	$(CXX) $(CXXFLAGS) -O3 -c $< -o $@

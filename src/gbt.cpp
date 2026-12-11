@@ -27,6 +27,7 @@ std::vector<Node> Ensemble::build_tree(std::span<const std::vector<double>> inpu
 };
 
 void Ensemble::fit(std::span<const std::vector<double>> inputs, std::span<const double> targets, TrainingConfig cfg) {
+	inputs
 
 };
 
