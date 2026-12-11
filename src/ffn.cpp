@@ -8,15 +8,12 @@ using namespace std;
 
 namespace {
 
-constexpr float INIT_RANGE = 1.0; // range that we initialise weights and biases in
-constexpr std::size_t LAYER_EXT = 3; // per neuron: bias, output, delta
-
 float relu(float x) {
-    return max(0.0f, x);
+    return x > 0.0 ? x : x * 0.01f;
 }
 
 float relu_derivative(float x) {
-    return x > 0.0 ? 1.0 : 0.0;
+    return x > 0.0 ? 1.0 : 0.01;
 }
 
 float loss_derivative(float output, float target) {
@@ -45,21 +42,19 @@ Network::Network(span<const size_t> topology, uint32_t seed) : rng_ {seed} {
 
     size_t offset = 0;
     for (size_t i = 0; i + 1 < topology.size(); ++i) {
-        size_t in  = topology[i];
-        size_t out = topology[i + 1];
-
-        layers_.push_back(Layer{offset, in, out});
-        offset += out * (in + LAYER_EXT); // weights + biases + outputs + deltas
+        Layer layer{offset, topology[i], topology[i + 1]};
+        layers_.push_back(layer);
+        offset += layer.size();
     }
 
-    buffer_.assign(offset, 0.0); // offset is now the total size
-    grads_.assign(offset, 0.0f);
+    buffer_.assign(offset, 0.0f); // offset is now the total size; gradients start at 0
 
     // initialise all the weights and biases randomly: without this backprop will break
-    uniform_real_distribution<float> dist{-INIT_RANGE, INIT_RANGE};
-
+    // uniform_real_distribution<float> dist{-INIT_RANGE, INIT_RANGE};
     for (const Layer& layer : layers_) {
-        for (size_t p = layer.weights(); p < layer.outputs(); ++p) {
+        // He initialisation, gaussian between 0 and root(2/inputs to layer)
+        normal_distribution<float> dist{0.0f, sqrt(2.0f / layer.in)};
+        for (size_t p = layer.weights(); p < layer.biases(); ++p) {
             buffer_[p] = dist(rng_);
         }
     }
@@ -79,6 +74,7 @@ void Network::backpropagate(span<const float> input, span<const float> target) {
     infer(input);  // fills every layer's outputs
 
     const Layer& last = layers_.back(); // the final outputs
+    // const float* __restrict a = input.data(); // the input(s)
     for (size_t i = 0; i < last.out; ++i) {
         buffer_[last.deltas() + i] = loss_derivative(buffer_[last.outputs() + i], target[i]);
     }
@@ -110,9 +106,9 @@ void Network::accumulate(span<const float> input) {
     for (const Layer& layer : layers_) {
         for (size_t i = 0; i < layer.out; ++i) {
             const float d = buffer_[layer.deltas() + i];
-            grads_[layer.biases() + i] += d;
+            buffer_[layer.grad_biases() + i] += d;
             for (size_t j = 0; j < layer.in; ++j) {
-                grads_[layer.weights() + i * layer.in + j] += d * a[j];
+                buffer_[layer.grad_weights() + i * layer.in + j] += d * a[j];
             }
         }
         a = buffer_.data() + layer.outputs();
@@ -123,8 +119,8 @@ void Network::apply(float learning_rate) {
     // apply an optimiser to the weights and biases using the gradients
     for (const Layer& layer : layers_) {
         for (size_t p = layer.weights(); p < layer.outputs(); ++p) {
-            buffer_[p] -= learning_rate * grads_[p];
-            grads_[p] = 0.0f;
+            buffer_[p] -= learning_rate * buffer_[layer.grad_weights() + (p - layer.offset)];
+            buffer_[layer.grad_weights() + (p - layer.offset)] = 0.0f;
         }
     }
 }
@@ -150,9 +146,8 @@ void Network::fit(span<const vector<float>> inputs, span<const vector<float>> ta
     }
 }
 
-vector<float> Network::predict(span<const float> input) {
-    auto out = infer(input);
-    return {out.begin(), out.end()};
-}
+// span<float> Network::predict(span<const float> input) {
+//     return {infer(input)};
+// }
 
 }
