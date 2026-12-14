@@ -1,12 +1,24 @@
-# CSE3910_Project_D
+# GBT vs FFN
 
-Comparing feed-forward neural nets with GBT over various types and sizes of data.
+Comparing feed-forward neural nets with GBT over various types and sizes of data. Will compare validation MSE, training wall time, and peak memory usage during inference and training.
 
-planning to compare over tabular data, etc.
+## Build
+
+Requirements: g++ with C++ 20, make
+```sh
+make          # optimised build (-O3) -> build/main
+make run      # build and run
+make dev      # fast compile, no optimisation -> build/main_dev
+make debug    # debug symbols -> build/main_debug
+make clean    # remove build/
+```
+
+> [!NOTE]
+> Builds use `-march=native`, so binaries may not run on a different CPU. Rebuild on each machine.
 
 ## Architecture
 
-### Neural Net
+#### Neural Net
 
 - Topology: inputs -> hidden layers -> linear output
 - Initialisation: He normal, weights ~ N(0, √(2 / in)), biases 0
@@ -15,40 +27,45 @@ planning to compare over tabular data, etc.
 - Loss function: mean squared error
 - Optimiser: mini-batch SGD
 
-### Gradient-boosted trees
+#### Gradient-boosted trees
 
 
 
-## Hyperparameters
+### Hyperparameters
 
-### Neural Net
+#### Neural Net
 
 - Batch size
 - Epochs
 - Learning rate
 - Seed
 
-## Implementation
+### Implementation
 
-### Neural Net memory layout
-All raw network data is stored in one contiguous `std::vector<float>` (`buffer_`).
-Each layer's data is stored back to back:
+#### Neural Net memory layout
+Network data is stored in two contiguous `std::vector<float>`s
 
-    [ W | b | out | d | gW | gb ]   per layer, size = out · (2·in + 4)
+`params_` holds the parameters and their gradients, allocated once at construction:
 
-- `W`: weights, `in * out`, row-major (`W[i][j]` = weight for connection input `j` → neuron `i`)
-- `b`: biases, `out`
-- `out`: activations from the last forward pass, `out`
-- `d`: deltas (loss w.r pre activation) from the last backward pass (for backpropagation) `out`
-- `gW`, `gb`: gradients accumulated over the current batch, same size as weights and biases `in * out` and `out`, respectively
+    [ W | b | gW | gb ]   per layer, size = 2 · out · (in + 1)
 
-`layers_` holds only `{offset, in, out}` per layer; every block's position is computed from these. Offset describes the beginning of the layer, so that each layer's specifications do not overlap. In and out describe the inputs and outputs of the layer; for a 2-3-1 network, layers_[0] would have 2 inputs and 3 outputs. The very first layer of a 2-3-1 network (the 2 neurons) are raw inputs, as such they do not need weights, biases, etc.
+- `W`: weights, row-major (`W[i][j]` = weight for connection input `j` → neuron `i`) size `in * out`
+- `b`: biases, size `out`
+- `gW`, `gb`: gradients summed over the current batch, same size as weights and biases `in * out` and `out`, respectively
+
+`results_` holds per-example values for the current batch, sized to fit the batch:
+
+    [ out | d ]   per layer, size = 2 · out · batch
+
+- `out`: activations from the last forward pass, `batch * out`, row `n` = example `n` size `batch * out`
+- `d`: deltas (loss w.r.t. pre-activation) from the last backward pass, size `batch * out`
+
+`layers_` holds just `{offset, result_offset, in, out}` per layer; every block's position is computed from these fields. `offset` is where the layer starts within `params_`, and `result_offset` is where it starts in `results_` per example (multiplied by the batch size). In and out describe the inputs and outputs of the layer; for a 2-3-1 network, layers_[0] would have 2 inputs and 3 outputs. The very first layer of a 2-3-1 network (the 2 neurons) are raw inputs, as such they do not need weights, biases, etc.
 
 `rng_` stores the random seed, which is passed from the `seed` parameter in the Network constructor before constructing. Seeding allows consistent results for comparisons. This seed is used for initialisation, and shuffling examples.
 
 **Why:**
-- One allocation at construction
-- A layer's weights, activations and gradients are adjacent in memory,
-  so each pass reads one contiguous region (more cache-friendly)
-- `W, b` and `gW, gb` share the same internal order, so the SGD update is
-  a single contiguous loop per layer, vectorised by the compiler
+- One allocation for parameters at construction; activations only grow when the batch does
+- Parameters don't move when the batch size changes
+- Processing a batch at once reuses each weight across examples instead of reloading it per example, so we are less throttled by memory reading
+- `W, b` and `gW, gb` share the same internal order, so the SGD update is a single contiguous loop per layer, vectorised by the compiler
