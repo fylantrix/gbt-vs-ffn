@@ -1,8 +1,8 @@
 CXX := g++
 CXXFLAGS := -std=c++20 -Wall -Wextra -march=native -ffast-math
 BUILD := build
-SRCS := src/main.cpp src/ffn.cpp
-HDRS := src/ffn.h
+SRCS := src/main.cpp src/ffn.cpp src/dataset.cpp
+HDRS := src/ffn.h src/dataset.h
 OBJS := $(SRCS:src/%.cpp=$(BUILD)/%.o)
 
 $(BUILD)/main: $(OBJS)
