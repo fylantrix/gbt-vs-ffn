@@ -1,4 +1,5 @@
 #include "ffn.h"
+#include "dataset.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -9,6 +10,11 @@
 namespace {
 
 constexpr size_t BLOCK = 4; // items handled per loaded value; each needs its own cpu register, so like 14 max probablys since tehre are 2 weightts stored in registers
+constexpr size_t CHUNK = 1024; // keeps results_ around 1 MB
+constexpr size_t BETA_ONE = 0.9; // keeps results_ around 1 MB
+constexpr size_t BETA_TWO = 0.9999; // keeps results_ around 1 MB
+constexpr size_t EPSILON = 0.00001;
+constexpr size_t ALPHA = 0.0001;
 
 float relu(float x) {
     return x > 0.0f ? x : x * 0.01f;
@@ -158,6 +164,10 @@ void Network::accumulate(const Layer& layer, const float* input, size_t batch) {
     const float* __restrict deltas = results_.data() + layer.deltas(batch);
     float* __restrict gW = params_.data() + layer.grad_weights();
     float* __restrict gb = params_.data() + layer.grad_biases();
+    float* __restrict mW = params_.data() + layer.mom_weights();
+    float* __restrict mb = params_.data() + layer.mom_biases();
+    float* __restrict vW = params_.data() + layer.var_weights();
+    float* __restrict vb = params_.data() + layer.var_biases();
     for (size_t neuron = 0; neuron < layer.out; ++neuron) {
         // this neuron's row of gW stays in cache while every example adds to it
         float* __restrict gradients = gW + neuron * layer.in;
@@ -180,6 +190,14 @@ void Network::accumulate(const Layer& layer, const float* input, size_t batch) {
                 gradients[j] += sum;
             }
         });
+        for (size_t offset = 0; offset < layer.out; ++offset) {
+            mb[neuron] = mb[neuron] * BETA_ONE + (1 - BETA_ONE) * gb[neuron];
+            vb[neuron] = vb[neuron] * BETA_TWO + (1 - BETA_TWO) * pow(gb[neuron], 2);
+        }
+        for (size_t offset = 0; offset < layer.in * layer.out; ++offset) {
+            mW[neuron] = mW[neuron] * BETA_ONE + (1 - BETA_ONE) * gW[neuron];
+            vW[neuron] = vW[neuron] * BETA_TWO + (1 - BETA_TWO) * pow(gW[neuron], 2);
+        }
     }
 }
 
@@ -188,9 +206,15 @@ void Network::optimise(float learning_rate) {
     for (const Layer& layer : layers_) {
         float* __restrict p = params_.data() + layer.weights(); // parameters: W then b
         float* __restrict g = params_.data() + layer.grad_weights(); // gradients: gW then gb
+        float* __restrict m = params_.data() + layer.mom_weights(); // gradients: gW then gb
+        float* __restrict v = params_.data() + layer.var_weights(); // gradients: gW then gb
+        double mhat, vhat;
         const size_t n = layer.in * layer.out + layer.out; // the size of all the weights and biases in a layer
         for (size_t k = 0; k < n; ++k) {
-            p[k] -= learning_rate * g[k];
+            // p[k] -= learning_rate * g[k];
+            mhat = m[k] / (1 - BETA_ONE);
+            vhat = v[k] / (1 - BETA_TWO);
+            p[k] -= ALPHA * (mhat/ (sqrtf(vhat) + EPSILON));
             g[k] = 0.0f;
         }
     }
@@ -223,4 +247,28 @@ void Network::fit(const dataset::Dataset& data, const TrainingConfig& cfg) {
     }
 }
 
+// float Network::score(const dataset::Dataset& data) {
+//     std::vector<float> outputs {};
+//     outputs.reserve(data.n_targets);
+//     float loss {0};
+//     for (size_t e = 0; e < data.n_examples; ++e) {
+//         outputs[0] = infer(data.get_inputs(e))[0];
+//         loss += pow(data.get_target(e)[0] - outputs[0], 2);
+//     }
+//     return loss / data.n_examples;
+// }
+
+float Network::score(const dataset::Dataset& data) {
+    double sum = 0.0;
+    for (size_t start = 0; start < data.n_examples; start += CHUNK) {
+        const size_t n = std::min(CHUNK, data.n_examples - start);
+        const auto out = infer({data.inputs.data() + start * data.n_inputs, n * data.n_inputs});
+        const float* y = data.y.data() + start * data.n_targets;
+        for (size_t p = 0; p < out.size(); ++p) {
+            const double d = out[p] - y[p];
+            sum += d * d;
+        }
+    }
+    return sum / (data.n_examples * data.n_targets);
+}
 }
