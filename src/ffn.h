@@ -27,7 +27,7 @@ struct Layer {
     std::size_t mom_biases() const { return mom_weights() + in * out; }
     std::size_t var_weights() const { return mom_biases() + out; }
     std::size_t var_biases() const { return var_weights() + in * out; }
-    std::size_t size() const { return 4 * out * (in + 3); } // W, b, gW, gb
+    std::size_t size() const { return 4 * out * (in + 1); } // W, b, gW, gb
 
     // results_: [ out | d ], each batch * out, row n = example n
     std::size_t outputs(std::size_t batch) const { return result_offset * batch; }
@@ -52,6 +52,7 @@ private:
     std::vector<float> results_;
     std::vector<Layer> layers_;
     std::size_t results_size_ {0}; // floats per example in results_
+    std::size_t t_ {0}; // step of adam
     std::mt19937 rng_;
 };
 
