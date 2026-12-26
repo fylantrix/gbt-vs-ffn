@@ -16,36 +16,25 @@ struct TrainingConfig {
 
 struct Node {
 	std::uint32_t feature;
-	std::uint32_t left, right;
-	std::uint32_t parent, position;
-	float threshold;
-	std::span<size_t> l_examples;
-	std::span<size_t> r_examples;
-	bool is_leaf;
+	std::uint32_t left;
+	// value is a leafs value if left == 0, otherwise it serves as the threshold
 	float value;
 };
-
-// struct NodeStub {
-// 	size_t feature;
-// 	float threshold;
-//
-// 	bool found;
-// 	float value;
-// };
 
 class Ensemble {
 public:
 	// explicit Ensemble();
-	std::vector<Node> build_tree(const dataset::Dataset& data, std::span<const float> residuals, const TrainingConfig& cfg, size_t depth);
-	void fit(const dataset::Dataset& data, std::span<const double> targets, const TrainingConfig& cfg = {});
-	double predict_tree(std::span<const double> input) const;
-	double predict(std::span<const double> input) const;
+	std::vector<Node> build_tree(const dataset::Dataset& data, std::span<const float> residuals, const TrainingConfig& cfg);
+	void fit(const dataset::Dataset& data, const TrainingConfig& cfg);
+	float predict(std::span<const float> input) const;
+	float score(const dataset::Dataset& data) const;
 private:
-	Node search(const dataset::Dataset& data, std::span<const float> target, std::span<size_t> examples, TrainingConfig cfg);
+	float predict_tree(std::span<const float> input) const;
+	size_t search(const dataset::Dataset& data, std::span<const float> target, std::span<size_t> examples, const TrainingConfig& cfg, Node& node);
 	std::vector<Node> nodes_;
 	std::vector<size_t> trees_;
-	double base_ {0.0};
-	double learning_rate_ {0.1};
+	float base_ {0.0};
+	float learning_rate_ {0.0};
 };
 
 }

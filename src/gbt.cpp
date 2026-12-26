@@ -3,27 +3,36 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <iterator>
 #include <numeric>
 #include <cmath>
-#include <ranges>
 #include <span>
 #include <vector>
 
 namespace gbt {
 // explicit Ensemble();
 
-void fit(const dataset::Dataset& data, std::span<const double> targets, const TrainingConfig& cfg = {}) {
-	// base_ = inputs;
 
-};
+float Ensemble::predict_tree(std::span<const float> input) const {
+	// the very last tree
+	const Node* tree = nodes_.data() + trees_.back();
+	int i = 0;
+	while ( tree[i].left != 0 ) {
+		// this just works. dont think about it too much
+		i = tree[i].left + (input[tree[i].feature] >= tree[i].value);
+	}
+	return tree[i].value;
+}
 
-double Ensemble::predict_tree(std::span<const double> input) const {
-
-};
-
-double Ensemble::predict(std::span<const double> input) const {
-
+float Ensemble::predict(std::span<const float> input) const {
+	float prediction {base_};
+	for (size_t start : trees_) {
+		const Node* tree = nodes_.data() + start;
+		size_t i = 0;
+		while (tree[i].left != 0)
+			i = tree[i].left + (input[tree[i].feature] >= tree[i].value);
+		prediction += learning_rate_ * tree[i].value;
+	}
+	return prediction;
 }
 
 float loss_function(float output, float target) {
@@ -43,158 +52,106 @@ float score(std::span<const float> target, const float prediction) {
 	return sum;
 }
 
-// NodeStub search(const dataset::Dataset& dataset, std::span<const float> target, std::span<size_t> examples, TrainingConfig& cfg) {
-// 	// this should return optifeaturesmal threshold for a feautres set and a targets set
-// 	NodeStub nodestub {};
-// 	size_t n_right {examples.size() - cfg.min_samples_leaf};
-// 	float sn;
-// 	float right_sum{0}, left_sum{0}, final_sn{0};
-//
-// 	for (auto e : examples) {
-// 		final_sn += target[e];
-// 	}
-// 	right_sum = final_sn;
-//
-// 	for (size_t f = 0; f < dataset.n_inputs; ++f) {
-// 		// loop over every feature
-// 		// sort the examples array by feature size
-// 		n_right = examples.size() - cfg.min_samples_leaf;
-// 		left_sum = right_sum = 0;
-// 		std::sort(examples.begin(), examples.end(), [&](const size_t a, const size_t b) {
-// 			return dataset.get_inputs(a)[f] < dataset.get_inputs(b)[f]; });
-// 		for (auto e : examples.first(cfg.min_samples_leaf)) {
-// 			left_sum += target[e];
-// 			right_sum -= target[e];
-// 		}
-// 		for (size_t n_left {cfg.min_samples_leaf}; n_left <= examples.size() - cfg.min_samples_leaf; ++n_left) {
-// 			// loop over every example
-// 			const float split_target {target[examples[n_left]]};
-//
-// 			sn = pow(left_sum, 2) / n_left + pow(right_sum, 2) / n_right;
-// 			if (sn > final_sn) {
-// 				nodestub.threshold = std::midpoint(dataset.get_inputs(examples[n_left - 1])[f], dataset.get_inputs(examples[n_left])[f]);
-// 				nodestub.feature = f;
-// 				nodestub.found = true;
-// 				final_sn = sn;
-//
-// 			}
-// 			left_sum += split_target;
-// 			right_sum -= split_target;
-// 			n_right -= 1;
-// 			if (dataset.get_inputs(examples[n_left])[f] == dataset.get_inputs(examples[n_left + 1])[f]) ++n_left;
-// 		}
-// 	}
-// 	return nodestub;
-// }
-
-Node Ensemble::search(const dataset::Dataset& dataset, std::span<const float> target, std::span<size_t> examples, TrainingConfig cfg) {
-	// Node node {};
-	Node node {};
-	node.is_leaf = false;
-	float sum {0};
-	for (auto e : examples) {
-		sum += target[e];
-	}
-	node.value = sum / examples.size();
+size_t Ensemble::search(const dataset::Dataset& data, std::span<const float> target, std::span<size_t> examples, const TrainingConfig& cfg, Node& node) {
 	const size_t n = examples.size();
 	const size_t msl = std::max<size_t>(cfg.min_samples_leaf, 1);
-	if (n < 2 * msl) return node;
+	if (n < 2 * msl) return 0;
 
 	double total = 0;
 	for (auto e : examples) total += target[e];
 	double final_sn = total * total / n; // no-split score
-
-	for (size_t f = 0; f < dataset.n_inputs; ++f) {
-		auto x = [&](size_t e) { return dataset.get_inputs(e)[f]; };
+	size_t best_left = 0;
+	for (size_t f = 0; f < data.n_inputs; ++f) {
+		// lambda for convenience
+		auto x = [&](size_t e) { return data.get_inputs(e)[f]; };
+		// sort per feature, such that we can split by index to find the best split instead of deriving some complex formula/etc
 		std::sort(examples.begin(), examples.end(), [&](size_t a, size_t b) { return x(a) < x(b); });
 
 		double left_sum = 0;
+		// now scan over all the features
 		for (size_t n_left = 1; n_left <= n - msl; ++n_left) {
 			left_sum += target[examples[n_left - 1]]; // always update
-			if (n_left < msl) continue;
+			if (n_left < msl) continue; // sum up left sum up till msl
 			const float lo = x(examples[n_left - 1]), hi = x(examples[n_left]);
 			if (lo == hi) continue; // only skip scoring
 			const double right_sum = total - left_sum;
 			const double sn = left_sum * left_sum / n_left + right_sum * right_sum / (n - n_left);
 			if (sn > final_sn) {
 				final_sn = sn;
-				// node = {f, std::midpoint(lo, hi), true};
+				best_left = n_left;
 				node.feature = f;
-				node.threshold = std::midpoint(lo, hi);
-				node.is_leaf = false;
-				node.l_examples = examples.first(n_left);
-				node.r_examples = examples.last(n_left);
+				const float t = std::midpoint(lo, hi);
+				node.value = t > lo ? t : hi;
 			}
 		}
 	}
-	return node;
+	if (best_left)
+		std::partition(examples.begin(), examples.end(), [&](size_t e) { return data.get_inputs(e)[node.feature] < node.value; });
+	return best_left;
 }
 
-std::vector<Node> Ensemble::build_tree(const dataset::Dataset& data, std::span<const float> residuals, const TrainingConfig& cfg, size_t depth) {
-	// NodeStub nodestub;
-	Node node, left_node, right_node;
-	std::vector<Node> tree;
-	int premature_leaves {0};
-	// ( depth + 1 ) ^ 2 reserves enough space for each node and leaf in a tree. so for a ddepth 3 tree, there are 7 nodes and 8 leaves, so 15 nodes (3+1)^2
-	tree.reserve(pow(depth+1, 2) - 1);
-	// trees start building with all examples
+std::vector<Node> Ensemble::build_tree(const dataset::Dataset& data, std::span<const float> residuals, const TrainingConfig& cfg) {
 	std::vector<size_t> examples(data.n_examples);
-	iota(examples.begin(), examples.end(), 0);
+	std::iota(examples.begin(), examples.end(), 0);
+	std::vector<Node> tree(1);
+	std::vector<std::span<size_t>> rows {examples}; // rows[i] = examples in tree[i]
 
-	node = search(data, residuals, examples, cfg);
-	node.left = 1;
-	node.right = 2;
-	node.parent = 0;
-	node.position = 0;
-	tree.push_back(node);
+	size_t d = 0, level_end = 1;
+	for (size_t i = 0; i < tree.size(); ++i) {
+		if (i == level_end) { ++d; level_end = tree.size(); }
 
-	for (size_t d = 1; d < depth; ++d) {
-		left_node.position = tree.size(); // appends to the end, as such its location is determines by the length of the tree thus far, which counts up from 1. convenient!
-		left_node.parent = ( left_node.position ) / 2; // left node position will always be an odd number so this functionally floor divides perfectly into the index of its parent
-		left_node = search(data, residuals, tree[left_node.parent].l_examples, cfg);
-		if ( left_node.is_leaf == true ) {
-			premature_leaves++;
-			for (auto e : tree[left_node.parent].l_examples ) left_node.value += residuals[e];
-			left_node.value /= tree[left_node.parent].l_examples.size();
-			tree.push_back(left_node);
-		} else {
-			left_node.left = left_node.position * 2 + 1 - premature_leaves;
-			left_node.right = left_node.position * 2 + 2 - premature_leaves;
-		}
-		right_node.position = tree.size(); // appends to the end, as such its location is determines by the length of the tree thus far, which counts up from 1. convenient!
-		right_node.parent = ( right_node.position ) / 2; // right node position will always be an odd number so this functionally floor divides perfectly into the index of its parent
-		right_node = search(data, residuals, tree[right_node.parent].r_examples, cfg);
-		if ( right_node.is_leaf == true ) {
-			premature_leaves++;
-			for (auto e : tree[right_node.parent].r_examples ) right_node.value += residuals[e];
-			right_node.value /= tree[right_node.parent].r_examples.size();
-			tree.push_back(right_node);
-		} else {
-			right_node.left = right_node.position * 2 + 1 - premature_leaves;
-			right_node.right = right_node.position * 2 + 2 - premature_leaves;
-		}
-	}
-	int leaves = pow(depth, 2) - premature_leaves;
-	for (int i = 0; i < leaves; ++i) {
-		if ( i % 2 == 0 ) {
-			left_node.position = tree.size(); // appends to the end, as such its location is determines by the length of the tree thus far, which counts up from 1. convenient!
-			left_node.parent = ( left_node.position ) / 2; // left node position will always be an odd number so this functionally floor divides perfectly into the index of its parent
-			premature_leaves++;
-			for (auto e : tree[left_node.parent].l_examples ) left_node.value += residuals[e];
-			left_node.value /= tree[left_node.parent].l_examples.size();
-			left_node.is_leaf = true;
-			tree.push_back(left_node);
-		} else {
-			left_node.position = tree.size(); // appends to the end, as such its location is determines by the length of the tree thus far, which counts up from 1. convenient!
-			left_node.parent = ( left_node.position ) / 2; // left node position will always be an odd number so this functionally floor divides perfectly into the index of its parent
-			premature_leaves++;
-			for (auto e : tree[left_node.parent].l_examples ) left_node.value += residuals[e];
-			left_node.value /= tree[left_node.parent].l_examples.size();
-			tree.push_back(left_node);
+		const auto r = rows[i];
+		double sum = 0;
+		for (auto e : r) sum += residuals[e];
+		tree[i].value = sum / r.size();
 
-		}
+		if (d == cfg.max_depth) continue;
+		const size_t n_left = search(data, residuals, r, cfg, tree[i]);
+		if (!n_left) continue;
 
+		tree[i].left = tree.size(); // one past the last index
+		tree.resize(tree.size() + 2); // adding the leaves into one past and 2 past the index
+		rows.push_back(r.first(n_left));
+		rows.push_back(r.subspan(n_left));
 	}
 	return tree;
 };
+void Ensemble::fit(const dataset::Dataset& data, const TrainingConfig& cfg) {
+	float sum {0};
+	// std::vector<int> targets(data.y.size());
+	std::vector<float> targets = data.y;
+
+	for (size_t i = 0; i < targets.size(); ++i) sum += targets[i];
+	sum /= targets.size();
+	// base tree
+	base_ = sum;
+	learning_rate_ = cfg.learning_rate;
+
+	for (size_t i = 0; i < targets.size(); ++i) {
+		// initialise base resiidual
+		targets[i] -= base_;
+	}
+	for (size_t i = 0; i < cfg.n_trees; ++i) {
+		// build all trees up till cfg n trees
+		trees_.push_back(nodes_.size());
+		std::vector<Node> tree = build_tree(data, targets, cfg);
+		// push nodes
+		for (auto n : tree) nodes_.push_back(n);
+		for (size_t j = 0; j < data.n_examples; ++j) {
+			// update residuals
+			targets[j] -= learning_rate_ * predict_tree(data.get_inputs(j));
+		}
+	}
+};
+
+float Ensemble::score(const dataset::Dataset& data) const {
+	double sum {0.0};
+	for (size_t i = 0; i < data.n_examples; ++i) {
+		const double d = data.get_target(i)[0] - predict(data.get_inputs(i));
+		sum += d * d;
+	}
+	return sum / (data.n_examples * data.n_targets);
 }
+
+}
+
